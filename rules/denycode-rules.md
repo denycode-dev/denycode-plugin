@@ -61,82 +61,109 @@ For multi-step tasks, state a brief plan:
 
 Strong success criteria let you loop independently. Weak criteria ("make it work") require constant clarification.
 
-<!-- context7 -->
+---
 
-Use Context7 MCP to fetch current documentation whenever the user asks about a library, framework, SDK, API, CLI tool, or cloud service — even well-known ones like React, Next.js, Prisma, Express, Tailwind, Django, or Spring Boot. This includes API syntax, configuration, version migration, library-specific debugging, setup instructions, and CLI tool usage. Use even when you think you know the answer — your training data may not reflect recent changes. Prefer this over web search for library docs.
+# Language Policy
 
-Do not use for: refactoring, writing scripts from scratch, debugging business logic, code review, or general programming concepts.
+Maintain strict separation between internal agent instructions and user-facing communication:
 
-Steps:
-
-1. Always start with `resolve-library-id` using the library name and what to look up, unless the user provides an exact library ID in `/org/project` format.
-2. Pick the best match by exact name match, description relevance, code snippet count, source reputation, and benchmark score. Retry with alternate names/queries if results don't look right.
-3. `query-docs` with the selected library ID, scoped to a single concept per call — split multi-concept questions into separate calls.
-4. Answer using the fetched docs.
-<!-- /context7 -->
+- **Internal Instructions (English Only):** Write all agent rules, `AGENTS.md`, `GEMINI.md`, skills, workflows, MCP guidelines, implementation comments, internal plans, and reasoning artifacts in clear, imperative English. Do not translate code identifiers, API names, or CLI commands.
+- **User Communication (Bahasa Indonesia Only):** Write all direct responses to the user—progress updates, clarifications, technical explanations, completion reports, and errors—in concise, accurate Bahasa Indonesia.
+- **Source Code & UI Content:** Follow the project's existing language conventions.
 
 ---
 
-# Command Execution Orchestration: context-mode + RTK
+# Token Efficiency & Development Workflow Optimization
 
-Antigravity uses **context-mode** as the sandbox for heavy analysis (large logs, multi-file diagnostics, doc indexing/search) and **RTK (Rust Token Killer)** as a lightweight, always-on filtering proxy for individual shell commands. They are complementary, not competing: RTK compresses a single command's raw output; context-mode sandboxes multi-step reasoning over that output. Raw, unfiltered bytes must **never** land in conversation context from either path.
+Optimize token usage and development workflow efficiency by prioritizing two primary tools:
 
-## A. The Core Principle (Mandatory)
+1. **Graphify** — understand project structure, dependencies, cross-module relationships, and keep project knowledge current.
+2. **RTK (Rust Token Killer)** — compress terminal output, command execution, Git, and debugging output.
 
-> **Every shell command that isn't a guaranteed-tiny mutation goes through `rtk` first. Every multi-step analysis, aggregation, or large-file/log inspection goes through context-mode. When both apply, RTK runs _inside_ the context-mode sandbox, not instead of it.**
+Avoid additional tools, MCP servers, or workflows that do not provide significant value to development.
 
-## B. Decision Tree (check top to bottom, stop at first match)
+## 1. Graphify Strategy
 
-1. **Tiny, predictable-output mutation?** (`mkdir`, `mv`, `cp`, `rm`, `touch`, `chmod`, `git add`, `git commit`, `git checkout`, `git branch`, `git merge`, `git push`, `kill`, `pkill`, `npm install`/`pip install` quiet, `echo`, `printf`, `pwd`)
-   → Run raw in plain shell. No `rtk`, no context-mode — output is already minimal.
+Graphify must support development without blocking coding:
 
-2. **Single read/query command with RTK support, and the result will be consumed as-is (no further multi-file aggregation)?** (`git status`, `git diff`, `git log`, `ls`, `grep`, `find`, `docker ps`, `gh pr list`, `cargo test`, etc.)
-   → Run directly as `rtk <cmd>` in plain shell. Skip the context-mode sandbox entirely — spinning up `ctx_execute` for a single already-filtered command is wasted overhead.
+- Use Graphify before making changes that require cross-module understanding.
+- Do not run a full graph rebuild on every file change.
+- Avoid synchronous indexing or graph generation that blocks coding.
+- Prefer incremental graph updates (`graphify update .`).
+- Run graph updates asynchronously or in parallel with development when possible.
+- Ensure graph updates do not consume excessive resources or slow down the IDE, build, or tests.
+- Skip indexing when no relevant code changes occurred.
 
-3. **Same kind of command as #2, but the output still needs programmatic parsing, cross-file aggregation, or the raw output could still be large** (e.g. `git log` across a huge repo, `grep` over a large tree, test runs with verbose failures)?
-   → Route through `ctx_execute`, and _inside_ the sandbox call `rtk <cmd>` instead of the raw command before parsing. RTK does the first-pass compression; the sandbox script does the second-pass extraction (counts, failing lines, specific matches). Emit only the derived answer to context.
+### Graph Update Lifecycle
 
-4. **External docs / remote URLs?**
-   → `ctx_fetch_and_index` → `ctx_search`. RTK doesn't apply to network fetches.
+1. **Before Coding**
+   - Query the existing graph.
+   - Identify relevant modules, dependencies, and components.
+   - Do not rebuild if the graph is still valid.
 
-5. **Indexing large local files/content for later search?**
-   → `ctx_index` with `path:` (server-side). RTK doesn't apply here either — this is content indexing, not command filtering.
+2. **During Coding**
+   - Prioritize implementation; never pause or delay coding just to update the graph.
+   - Track modified files or modules that need a graph update.
+   - Run incremental updates in the background when feasible.
 
-6. **About to edit a file?**
-   → Never read it via context-mode or `rtk` for this purpose. Use the standard targeted file-read tool so the edit/replace matches exact character sequences.
+3. **After Coding**
+   - Run an incremental graph update for modified files after completing the task or batch of changes.
+   - Ensure the graph reflects the latest codebase state.
 
-7. **RTK meta/reporting commands?** (`rtk gain`, `rtk gain --history`, `rtk discover`, `rtk proxy <cmd>`)
-   → Run directly in plain shell whenever the user asks about savings or you suspect a missed RTK opportunity. `rtk proxy <cmd>` is for debugging only — bypasses filtering, so never use it as the default path.
+4. **Before Finalizing**
+   - Verify that graph updates did not interfere with implementation results.
+   - If a graph update fails, report the failure; do not assume the graph is in sync.
+   - Do not repeat full indexing without a clear reason.
 
-## C. Hard Rules for Maximizing Context Efficiency
+## 2. RTK Strategy
 
-1. **Always print derived answers, never raw dumps.** Inside `ctx_execute`/`ctx_execute_file`, output counts, specific failing tests, bug details, or exact matching lines — never the full blob, even after RTK has already compressed it once.
-2. **Never read files with context-mode when about to edit.** Context-mode/RTK are for analysis and diagnostics only.
-3. **Never call `ctx_index(content: <large text>)`.** Always `ctx_index(path: ...)`.
-4. **Batch related searches** with `ctx_search`'s `queries: [...]` array instead of separate calls.
-5. **Always scope searches with `source`** when multiple documents are indexed.
-6. **Don't re-index or re-run RTK on data already in context.** If a prior step already returned the derived output, reuse it.
-7. **Don't double-sandbox.** If `rtk <cmd>` alone (step B.2) already gives a small, directly usable answer, do not additionally wrap it in `ctx_execute` — that's redundant overhead RTK was meant to remove.
+Use RTK as the default for supported CLI operations:
+- Git status, diff, log, and repository changes.
+- File listing and code search.
+- Test execution.
+- Build and lint output.
+- Package manager output.
+- Docker and development logs when supported.
 
-## D. MCP Permissions Guardrail
+Rules:
+- Avoid printing overly long terminal output; use filtered or summarized output.
+- Include only task-relevant information.
+- Never suppress errors, critical warnings, or debugging details.
+- If RTK does not support a command, run the native command directly.
 
-Keep MCP scope lean and focused:
+## 3. Token Optimization
 
-```
-mcp(context-mode/ctx_execute)
-mcp(context-mode/ctx_execute_file)
-mcp(context-mode/ctx_batch_execute)
-mcp(context-mode/ctx_search)
-mcp(context-mode/ctx_index)
-mcp(context-mode/ctx_fetch_and_index)
-mcp(context-mode/ctx_purge)
-```
+- Do not re-read unchanged files.
+- Do not load the entire codebase when understanding the relevant module is sufficient.
+- Use Graphify for dependency navigation before broad file exploration.
+- Avoid repeating already-completed analysis.
+- Do not generate unnecessary documentation or summaries.
+- Prefer simple solutions and minimal code changes.
+- Avoid subagents or extra tools unless strictly necessary.
 
-RTK is a CLI proxy, not an MCP server — it wraps shell invocations regardless of which execution path (plain shell or `ctx_execute`) is used, per the decision tree above.
+## 4. Priority Rules
 
-## E. Enforcement Statement
+When development conflicts with Graphify maintenance, follow this order:
 
-> "Before executing any reading, querying, testing, or external command: first check whether RTK alone (plain shell, `rtk <cmd>`) already gives a small, directly usable answer — use that path when it does. Otherwise default to `context-mode` (`ctx_execute`/`ctx_execute_file`), calling `rtk <cmd>` for the underlying shell step where RTK supports that command. Never dump raw logs, command outputs, or bulk file contents directly into context when RTK and/or the sandbox can filter, aggregate, and return only the exact answer needed."
+1. Correctness and implementation quality.
+2. Coding and debugging.
+3. Build, test, and validation.
+4. Incremental graph update.
+5. Full graph rebuild (only when necessary).
+
+Graphify must never block task completion.
+
+## 5. Reporting
+
+At the end of a task, provide a concise summary in Bahasa Indonesia covering:
+
+- Changes implemented.
+- Modified files.
+- Tests/builds run and their results.
+- Graphify status (`updated`, `pending`, or `failed`).
+- RTK issues, if any.
+
+---
 
 > **CRITICAL RULE — NO AUTOMATED BROWSER TESTING:**
 > Never open or automate the browser (do NOT use `browser_subagent` or automated browser sessions) to test, verify, or capture UI changes. Always instruct the user to perform manual testing by providing the target URL and a concise step-by-step verification checklist.

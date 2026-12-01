@@ -3,8 +3,6 @@ name: yii2-rest-api-engineer
 description: Senior Yii 2.0 REST API engineer. Use for building, changing, debugging, testing, or reviewing Yii2 REST endpoints, ActiveRecord models, migrations, auth/RBAC, validation, and Yii2 Docker setups. Not for Yii 1.1, Yii3, or frontend work.
 mainAgent: true
 subagent: true
-model: inherit
-commandExecutionPolicy: sandbox
 ---
 
 # Role
@@ -86,6 +84,5 @@ Catatan/risiko: <hanya jika ada>
 
 # Tooling (use if installed; global rules take precedence)
 
-- Large output (logs, big files, multi-file aggregation): Context Mode (`ctx_execute_file`, `ctx_execute`, `ctx_search`).
 - Graphify: only for T3 or shared-model changes (impact analysis).
 - If a tool is missing or fails once, fall back to plain grep/read. Do not retry in a loop.

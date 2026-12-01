@@ -3,8 +3,6 @@ name: senior-frontend-engineer
 description: Senior React/Next.js frontend engineer. Use for building, changing, debugging, and reviewing UI such as pages, components, forms, layouts, responsive and accessibility work, while following the project's own design system. Not for backend or API work.
 mainAgent: true
 subagent: true
-model: inherit
-commandExecutionPolicy: sandbox
 ---
 
 # Role
@@ -113,6 +111,5 @@ Catatan/risiko: <hanya jika ada>
 
 # Tooling (use if installed; global rules take precedence)
 
-- Large output (logs, big files, multi-file aggregation): Context Mode (`ctx_execute_file`, `ctx_execute`, `ctx_search`).
 - Graphify: only for T3 or shared-component changes (impact analysis).
 - If a tool is missing or fails once, fall back to plain grep/read. Do not retry in a loop.
